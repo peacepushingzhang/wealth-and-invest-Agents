@@ -7,7 +7,7 @@
 __pycache__/
 *.py[cod]
 *.sqlite3
-data/live/
+data/
 frontend/.next/
 frontend/coverage/
 frontend/node_modules/

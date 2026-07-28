@@ -263,6 +263,20 @@ class DecisionLog(FrozenModel):
         return self
 
 
+class ReviewOutcome(FrozenModel):
+    review_id: str = Field(default_factory=_id)
+    decision_id: str
+    status: Literal["pending_outcome", "ready", "completed"]
+    summary: str
+    observed_at: datetime
+    lessons: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_observed_at(self) -> ReviewOutcome:
+        _require_aware(self.observed_at, "observed_at")
+        return self
+
+
 class NoData(FrozenModel):
     status: Literal["no_data"] = "no_data"
     provider: str
@@ -299,4 +313,3 @@ class RunRecord(FrozenModel):
     def validate_analysis_as_of(self) -> RunRecord:
         _require_aware(self.analysis_as_of, "analysis_as_of")
         return self
-

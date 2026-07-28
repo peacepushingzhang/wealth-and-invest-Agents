@@ -9,6 +9,7 @@ from wealthpilot.domain.models import (
     PortfolioRecommendation,
     PortfolioSnapshot,
     ResearchVerdict,
+    ReviewOutcome,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "PortfolioRecommendation",
     "PortfolioSnapshot",
     "ResearchVerdict",
+    "ReviewOutcome",
 ]

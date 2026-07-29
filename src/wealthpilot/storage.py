@@ -90,8 +90,17 @@ class WealthPilotStore:
     def get_latest_portfolio(self) -> PortfolioSnapshot | None:
         return self._latest("portfolio", PortfolioSnapshot)
 
-    def save_evidence(self, evidence: EvidenceItem) -> None:
+    def save_evidence(self, evidence: EvidenceItem) -> EvidenceItem:
+        statement = select(JsonRecord).where(
+            JsonRecord.record_type == "evidence",
+            JsonRecord.payload["content_hash"].as_string() == evidence.content_hash,
+        )
+        with Session(self._engine) as session:
+            existing = session.scalar(statement)
+            if existing:
+                return EvidenceItem.model_validate(existing.payload)
         self._save("evidence", evidence.evidence_id, evidence)
+        return evidence
 
     def get_evidence(self, evidence_id: str) -> EvidenceItem | None:
         return self._get(evidence_id, EvidenceItem)

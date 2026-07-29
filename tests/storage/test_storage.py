@@ -57,3 +57,30 @@ def test_live_and_demo_stores_cannot_cross_read(tmp_path: Path) -> None:
     assert live.get_latest_portfolio() is not None
     assert demo.get_latest_portfolio() is None
 
+
+def test_evidence_is_deduplicated_by_content_hash(tmp_path: Path) -> None:
+    storage = storage_module()
+    models = import_module("wealthpilot.domain.models")
+    store = storage.StoreFactory(tmp_path).for_mode("demo")
+    published_at = "2026-07-25T08:00:00+00:00"
+    common = {
+        "market": "US",
+        "ticker_or_scope": "AAPL",
+        "source_tier": "S1",
+        "source_name": "SEC EDGAR",
+        "source_kind": "filing",
+        "title": "Apple 10-Q",
+        "url": "https://www.sec.gov/example",
+        "published_at": published_at,
+        "available_as_of": published_at,
+        "retrieved_at": "2026-07-28T08:00:00+00:00",
+        "content_hash": "a" * 64,
+        "claim_type": "verified_fact",
+        "license_scope": "personal",
+    }
+
+    first = store.save_evidence(models.EvidenceItem(evidence_id="ev-1", **common))
+    duplicate = store.save_evidence(models.EvidenceItem(evidence_id="ev-2", **common))
+
+    assert duplicate.evidence_id == first.evidence_id == "ev-1"
+    assert len(store.list_evidence()) == 1

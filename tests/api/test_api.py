@@ -126,6 +126,17 @@ def test_manual_evidence_and_security_run_are_persisted(tmp_path: Path) -> None:
     assert persisted.json()["run"]["run_id"] == run_body["run"]["run_id"]
 
 
+def test_duplicate_manual_evidence_returns_existing_record(tmp_path: Path) -> None:
+    http = client(tmp_path)
+
+    first = http.post("/evidence/manual", json=evidence_payload())
+    duplicate = http.post("/evidence/manual", json=evidence_payload())
+
+    assert first.status_code == 201
+    assert duplicate.status_code == 201
+    assert duplicate.json()["evidence_id"] == first.json()["evidence_id"]
+
+
 def test_decision_creates_reviewable_record(tmp_path: Path) -> None:
     http = client(tmp_path)
     http.post("/evidence/manual", json=evidence_payload())

@@ -147,9 +147,7 @@ def create_app(
             payload.model_dump(exclude={"retrieved_at"})
         )
         result = manual_provider.ingest(document, retrieved_at=payload.retrieved_at)
-        for evidence in result.evidence:
-            active_store.save_evidence(evidence)
-        return result.evidence[0]
+        return active_store.save_evidence(result.evidence[0])
 
     @app.get("/evidence/{evidence_id}")
     def evidence(evidence_id: str):

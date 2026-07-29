@@ -20,10 +20,16 @@ def test_gateway_reports_missing_repository_without_raising(tmp_path: Path) -> N
     assert health.reason == "repository_not_found"
 
 
-def test_gateway_recognizes_adjacent_tradingagents_repository() -> None:
-    gateway = gateway_module().TradingAgentsGateway(
-        Path("/Users/zhang/Documents/Invest/TradingAgents")
+def test_gateway_recognizes_compatible_tradingagents_repository(tmp_path: Path) -> None:
+    repository = tmp_path / "TradingAgents"
+    package = repository / "tradingagents"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (repository / "pyproject.toml").write_text(
+        '[project]\nversion = "0.3.1"\n',
+        encoding="utf-8",
     )
+    gateway = gateway_module().TradingAgentsGateway(repository)
 
     health = gateway.health()
 

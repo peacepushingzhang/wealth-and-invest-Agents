@@ -96,4 +96,3 @@ def validate_recommendation_evidence(
         ]
         if not any(item.source_tier is SourceTier.S1 for item in sources):
             raise ValueError("rebalance_candidate requires at least one S1 evidence item")
-

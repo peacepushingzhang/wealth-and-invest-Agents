@@ -30,4 +30,3 @@ def test_gateway_recognizes_adjacent_tradingagents_repository() -> None:
     assert health.available is True
     assert health.version == "0.3.1"
     assert health.reason is None
-

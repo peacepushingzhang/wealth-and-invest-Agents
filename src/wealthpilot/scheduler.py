@@ -53,4 +53,3 @@ def build_scheduler(callback: Callable[[str], None]) -> BackgroundScheduler:
             replace_existing=True,
         )
     return scheduler
-

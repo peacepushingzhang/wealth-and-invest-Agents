@@ -94,4 +94,3 @@ class ProviderRouter:
             if fallback_result.status == "success":
                 return fallback_result
         return result
-

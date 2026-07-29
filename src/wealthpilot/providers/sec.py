@@ -119,4 +119,3 @@ class SecEdgarProvider:
             as_of=request.analysis_as_of,
             retryable=False,
         )
-

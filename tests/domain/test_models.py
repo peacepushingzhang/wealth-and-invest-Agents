@@ -125,4 +125,3 @@ def test_recommendation_rejects_direct_trade_language() -> None:
             review_triggers=["下一次财报"],
             analysis_as_of=datetime(2026, 7, 28, 18, tzinfo=UTC),
         )
-

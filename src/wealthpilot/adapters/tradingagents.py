@@ -56,4 +56,3 @@ class TradingAgentsGateway:
             sys.path.insert(0, repository)
         module = import_module("tradingagents.graph.trading_graph")
         return module.TradingAgentsGraph
-

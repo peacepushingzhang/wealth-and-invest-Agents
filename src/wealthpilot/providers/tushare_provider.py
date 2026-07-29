@@ -79,4 +79,3 @@ class TushareProvider:
             license_scope="personal",
         )
         return ProviderSuccess(provider=self.provider_id, evidence=[evidence])
-

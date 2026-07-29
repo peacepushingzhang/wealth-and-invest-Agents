@@ -20,4 +20,3 @@ def test_default_schedules_use_shanghai_timezone() -> None:
     assert schedules["weekly-review"].day_of_week == "sun"
     assert schedules["weekly-review"].hour == 20
     assert all(item.timezone == "Asia/Shanghai" for item in schedules.values())
-

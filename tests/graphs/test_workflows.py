@@ -143,4 +143,3 @@ def test_agent_failure_preserves_partial_findings_and_degrades_run() -> None:
     assert result.run.status == "degraded"
     assert result.recommendation is not None
     assert "earnings_interpreter failed" in result.run.error_messages
-

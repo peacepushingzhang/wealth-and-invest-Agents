@@ -195,4 +195,3 @@ def test_router_does_not_silently_use_fallback() -> None:
 
     assert without_fallback.provider == "primary"
     assert with_fallback.provider == "fallback"
-

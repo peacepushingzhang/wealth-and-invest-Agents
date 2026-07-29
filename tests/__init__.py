@@ -1,2 +1,1 @@
 """WealthPilot test suite."""
-

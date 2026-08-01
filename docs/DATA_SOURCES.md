@@ -25,6 +25,10 @@
 | Alpha Vantage/理杏仁 | 未接入 | 可作为 S3 显式备选，不允许静默降级 |
 | 新闻/社区 | 未接入 | 只作事件发现或低权重辅助 |
 
+Live 模式通过 `POST /providers/{provider_id}/fetch` 执行上述自动 Provider，并将成功结果
+按内容哈希写入证据库。Demo 模式返回 403，防止未经授权的实时数据进入演示库。配置状态
+由 `GET /integrations/status` 提供；该接口不进行外网探测。
+
 ## 治理规则
 
 1. `available_as_of > analysis_as_of` 的证据必须排除。

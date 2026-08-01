@@ -143,3 +143,83 @@ def test_agent_failure_preserves_partial_findings_and_degrades_run() -> None:
     assert result.run.status == "degraded"
     assert result.recommendation is not None
     assert "earnings_interpreter failed" in result.run.error_messages
+
+
+def test_security_research_uses_configured_external_runtime() -> None:
+    models, workflows = workflow_modules()
+
+    class FakeRuntime:
+        def execute(self, context, evidence):
+            assert context.target == "AAPL"
+            assert [item.evidence_id for item in evidence] == ["ev-aapl"]
+            return workflows.ExternalResearchResult(
+                summaries={
+                    "fundamentals_valuation": "LLM reviewed cash-flow quality.",
+                    "bull_researcher": "LLM bull case.",
+                    "bear_researcher": "LLM bear case.",
+                    "research_judge": "LLM conditional verdict.",
+                }
+            )
+
+    engine = workflows.WorkflowEngine(external_runtime=FakeRuntime())
+    context = workflows.WorkflowContext(
+        kind="security_research",
+        target="AAPL",
+        market="US",
+        analysis_as_of=datetime(2026, 7, 28, 9, tzinfo=UTC),
+        evidence=[official_evidence(models)],
+    )
+
+    result = engine.run(context)
+
+    fundamentals = next(
+        finding for finding in result.findings if finding.agent_id == "fundamentals_valuation"
+    )
+    assert fundamentals.summary == "LLM reviewed cash-flow quality."
+    assert fundamentals.evidence_ids == ["ev-aapl"]
+
+
+def test_external_runtime_is_not_called_without_eligible_evidence() -> None:
+    _, workflows = workflow_modules()
+
+    class FailingIfCalledRuntime:
+        def execute(self, context, evidence):
+            raise AssertionError("runtime must not run without governed evidence")
+
+    engine = workflows.WorkflowEngine(external_runtime=FailingIfCalledRuntime())
+    context = workflows.WorkflowContext(
+        kind="security_research",
+        target="AAPL",
+        market="US",
+        analysis_as_of=datetime(2026, 7, 28, 9, tzinfo=UTC),
+        evidence=[],
+    )
+
+    result = engine.run(context)
+
+    assert result.run.status == "degraded"
+    assert "external_runtime" not in " ".join(result.run.error_messages)
+    assert any(finding.status == "no_data" for finding in result.findings)
+
+
+def test_external_runtime_failure_is_explicit_and_preserves_workflow() -> None:
+    models, workflows = workflow_modules()
+
+    class BrokenRuntime:
+        def execute(self, context, evidence):
+            raise RuntimeError("provider unavailable")
+
+    engine = workflows.WorkflowEngine(external_runtime=BrokenRuntime())
+    context = workflows.WorkflowContext(
+        kind="security_research",
+        target="AAPL",
+        market="US",
+        analysis_as_of=datetime(2026, 7, 28, 9, tzinfo=UTC),
+        evidence=[official_evidence(models)],
+    )
+
+    result = engine.run(context)
+
+    assert result.recommendation is not None
+    assert result.run.status == "degraded"
+    assert "external_runtime failed: provider unavailable" in result.run.error_messages

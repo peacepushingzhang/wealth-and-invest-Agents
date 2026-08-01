@@ -1,13 +1,38 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import AgentsPage from "@/app/agents/page";
+import { agents } from "@/data/agents";
+import { listAgents } from "@/lib/api";
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return { ...actual, listAgents: vi.fn() };
+});
 
 describe("AgentsPage", () => {
-  it("shows all stable agent ids and their modification boundary", () => {
+  beforeEach(() => {
+    vi.mocked(listAgents).mockResolvedValue(
+      agents.map((agent) => ({
+        agent_id: agent.id,
+        display_name: agent.label,
+        category: "research",
+        responsibility: agent.responsibility,
+        input_contract: agent.input,
+        output_contract: agent.output,
+        activation_rule: "由工作流显式启用",
+        evidence_tiers: [],
+        markets: [],
+        default_workflows: [],
+        non_goals: [agent.boundary],
+      })),
+    );
+  });
+
+  it("shows all stable agent ids and their modification boundary", async () => {
     render(<AgentsPage />);
 
-    expect(screen.getAllByTestId("agent-row")).toHaveLength(18);
+    expect(await screen.findAllByTestId("agent-row")).toHaveLength(18);
     expect(screen.getByText("wealth_planner")).toBeInTheDocument();
     expect(screen.getByText("research_judge")).toBeInTheDocument();
     expect(screen.getByText("reviewer")).toBeInTheDocument();

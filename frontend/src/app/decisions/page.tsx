@@ -1,42 +1,63 @@
-import { PageHeader } from "@/components/page-header";
+"use client";
 
-const decisions = [
-  { date: "2026-07-28", target: "组合", recommendation: "观察", decision: "保持配置", outcome: "待复盘" },
-  { date: "2026-07-21", target: "AAPL", recommendation: "研究", decision: "补充证据", outcome: "证据已补齐" },
-  { date: "2026-07-14", target: "510300", recommendation: "维持", decision: "不调整", outcome: "符合预期" },
-];
+import { useEffect, useState } from "react";
+
+import { PageHeader } from "@/components/page-header";
+import { listDecisions, type DecisionLog } from "@/lib/api";
+import { actionLabels, errorMessage, formatDateTime } from "@/lib/presentation";
 
 export default function DecisionsPage() {
+  const [decisions, setDecisions] = useState<DecisionLog[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    listDecisions()
+      .then((items) => active && setDecisions(items))
+      .catch((error) => active && setMessage(errorMessage(error)))
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <div className="page">
       <PageHeader
-        eyebrow="DECISION JOURNAL"
+        eyebrow="DECISION JOURNAL · LIVE"
         title="决策复盘"
-        description="建议、实际决定与后续结果分开保存，Reviewer 只总结模式，不改写历史。"
+        description="建议、人工决定与后续结果分开保存；Reviewer 只总结模式，不改写历史。"
       />
+      {loading ? <p className="live-message" role="status">正在读取决策记录…</p> : null}
+      {message ? <p className="live-message" role="status">{message}</p> : null}
       <section className="plain-section">
-        <div className="section-heading"><div><span className="eyebrow">LOG</span><h2>决策记录</h2></div><span className="section-note">3 条</span></div>
+        <div className="section-heading">
+          <div><span className="eyebrow">LOG</span><h2>决策记录</h2></div>
+          <span className="section-note">{decisions.length} 条</span>
+        </div>
         <div className="data-table-wrap">
           <table className="data-table">
-            <thead><tr><th>日期</th><th>对象</th><th>系统建议</th><th>我的决定</th><th>复盘状态</th></tr></thead>
+            <thead><tr><th>记录时间</th><th>建议 ID</th><th>我的决定</th><th>理由</th><th>实际行动</th></tr></thead>
             <tbody>
               {decisions.map((decision) => (
-                <tr key={`${decision.date}-${decision.target}`}>
-                  <td className="mono">{decision.date}</td>
-                  <td><strong>{decision.target}</strong></td>
-                  <td>{decision.recommendation}</td>
-                  <td>{decision.decision}</td>
-                  <td><span className={decision.outcome === "待复盘" ? "status-watch" : "status-maintain"}>{decision.outcome}</span></td>
+                <tr key={decision.decision_id}>
+                  <td className="mono">{formatDateTime(decision.recorded_at)}</td>
+                  <td><strong className="mono">{decision.recommendation_id.slice(0, 12)}</strong></td>
+                  <td><span className={decision.user_action === "deferred" ? "status-watch" : "status-maintain"}>{actionLabels[decision.user_action]}</span></td>
+                  <td>{decision.rationale}</td>
+                  <td>{decision.actual_action ?? "待观察"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {!loading && !decisions.length ? <p className="empty-state">尚无人工决策记录。</p> : null}
         </div>
       </section>
       <section className="review-note">
         <span className="eyebrow">REVIEWER NOTE</span>
-        <h2>近期决策中，等待正式披露验证的纪律执行良好</h2>
-        <p>仍需关注“组合整体未超限”掩盖单一风险因子集中度的问题。下一次周报将新增穿透后科技因子暴露。</p>
+        <h2>复盘只基于已保存的决策与后续正式数据</h2>
+        <p>在观察窗口结束前保持 pending_outcome，不以短期价格波动替代决策质量评估。</p>
       </section>
     </div>
   );

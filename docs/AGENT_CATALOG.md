@@ -37,6 +37,8 @@ Agent 的唯一定位键是 `agent_id`。后续提出修改时，直接引用该
 | 截止日、冲突与来源优先级 | `src/wealthpilot/domain/evidence.py` | `tests/domain/test_evidence_policy.py` |
 | Agent Registry API | `src/wealthpilot/api.py` 的 `/agents` | `tests/api/test_api.py` |
 | Registry 页面呈现 | `frontend/src/app/agents/page.tsx` | `frontend/src/app/agents/page.test.tsx` |
+| TradingAgents 输出到 Agent 的映射 | `src/wealthpilot/adapters/tradingagents.py` | `tests/adapters/test_tradingagents_gateway.py` |
+| 外部模型启用与证据门禁 | `src/wealthpilot/integrations.py`、`src/wealthpilot/graphs/workflows.py` | `tests/graphs/test_workflows.py` |
 
 所有 Agent 共享三条硬约束：不补造缺失数据、不泄露密钥或 Live 持仓、不生成无条件交易
 指令。

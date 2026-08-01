@@ -10,13 +10,13 @@ A 股、美股与 ETF。系统提供每日情报、每周组合体检、个股�
 - 日报、周报、个股研究三个 LangGraph 工作流，Agent 失败时保留其他结果并降级。
 - `analysis_as_of` 时间门禁、S1–S5 来源分级、正式披露优先、结构化 `NO_DATA`。
 - SEC、FRED、Tushare、yfinance 与官方文档导入适配器；内容哈希去重。
-- FastAPI、SQLite、Live/Demo 物理隔离、CSV 持仓导入、决策与复盘接口。
-- Next.js 机构研究工作台，支持桌面与移动端证据检查。
+- FastAPI、SQLite、Live/Demo 物理隔离、CSV 持仓导入、Provider 拉取、决策与复盘接口。
+- Next.js 机构研究工作台，所有业务页读取 Live API，支持桌面与移动端证据检查。
 - 每日 07:30、周日 20:00（Asia/Shanghai）的调度定义。
 
-当前 Agent 执行为确定性证据治理骨架，便于测试、替换和审计；尚未配置 LLM、密钥或
-稳定 Live 数据源时，不会虚构研究内容。TradingAgents 通过可选 Gateway 加载，原仓库
-保持不变。
+默认 Agent 执行为确定性证据治理骨架，便于测试和审计；设置
+`WEALTHPILOT_AGENT_RUNTIME=tradingagents` 后，个股研究可调用相邻 TradingAgents 的完整
+研究图。真实模型运行仍需仓库、模型和合格证据同时就绪，失败会显式降级，原仓库保持不变。
 
 ## 本地启动
 
@@ -24,6 +24,9 @@ A 股、美股与 ETF。系统提供每日情报、每周组合体检、个股�
 
 ```bash
 cp .env.example .env
+set -a
+source .env
+set +a
 uv sync --extra dev --extra providers
 uv run uvicorn wealthpilot.api:app --reload --port 8000
 ```
@@ -32,6 +35,7 @@ uv run uvicorn wealthpilot.api:app --reload --port 8000
 
 ```bash
 cd frontend
+cp .env.example .env.local
 pnpm install
 pnpm dev
 ```
@@ -43,6 +47,9 @@ pnpm dev
 
 默认使用 `data/demo/wealthpilot.sqlite3`。要使用 Live 数据库，将
 `WEALTHPILOT_MODE=live`；两种模式不会交叉读取。
+
+启用 TradingAgents 前，在 `.env` 中配置运行时、模型提供商和对应密钥。状态可在前端
+“数据源设置”或 `GET /integrations/status` 查看；接口只返回布尔状态，不返回密钥值。
 
 ## 验证
 

@@ -69,12 +69,22 @@ class WealthPilotStore:
             record = session.scalar(statement)
             return model.model_validate(record.payload) if record else None
 
-    def _list(self, record_type: str, model: type[ModelT]) -> list[ModelT]:
+    def _list(
+        self,
+        record_type: str,
+        model: type[ModelT],
+        *,
+        newest_first: bool = False,
+        limit: int | None = None,
+    ) -> list[ModelT]:
+        ordering = JsonRecord.created_at.desc() if newest_first else JsonRecord.created_at.asc()
         statement = (
             select(JsonRecord)
             .where(JsonRecord.record_type == record_type)
-            .order_by(JsonRecord.created_at.asc())
+            .order_by(ordering)
         )
+        if limit is not None:
+            statement = statement.limit(limit)
         with Session(self._engine) as session:
             return [model.model_validate(record.payload) for record in session.scalars(statement)]
 
@@ -105,8 +115,8 @@ class WealthPilotStore:
     def get_evidence(self, evidence_id: str) -> EvidenceItem | None:
         return self._get(evidence_id, EvidenceItem)
 
-    def list_evidence(self) -> list[EvidenceItem]:
-        return self._list("evidence", EvidenceItem)
+    def list_evidence(self, *, limit: int | None = None) -> list[EvidenceItem]:
+        return self._list("evidence", EvidenceItem, newest_first=True, limit=limit)
 
     def save_workflow_result(self, result: WorkflowResult) -> None:
         self._save("run", result.run.run_id, result)
@@ -120,6 +130,17 @@ class WealthPilotStore:
     def get_workflow_result(self, run_id: str) -> WorkflowResult | None:
         return self._get(run_id, WorkflowResult)
 
+    def list_workflow_results(
+        self,
+        *,
+        kind: str | None = None,
+        limit: int = 20,
+    ) -> list[WorkflowResult]:
+        results = self._list("run", WorkflowResult, newest_first=True)
+        if kind is not None:
+            results = [result for result in results if result.run.kind.value == kind]
+        return results[:limit]
+
     def get_recommendation(self, recommendation_id: str) -> PortfolioRecommendation | None:
         return self._get(recommendation_id, PortfolioRecommendation)
 
@@ -128,6 +149,9 @@ class WealthPilotStore:
 
     def get_decision(self, decision_id: str) -> DecisionLog | None:
         return self._get(decision_id, DecisionLog)
+
+    def list_decisions(self, *, limit: int = 20) -> list[DecisionLog]:
+        return self._list("decision", DecisionLog, newest_first=True, limit=limit)
 
 
 class StoreFactory:

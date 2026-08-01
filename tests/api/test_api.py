@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
 
@@ -16,6 +17,14 @@ def client(tmp_path: Path) -> TestClient:
     api, storage = api_modules()
     store = storage.StoreFactory(tmp_path).for_mode("demo")
     return TestClient(api.create_app(store=store, mode="demo"))
+
+
+def live_client(tmp_path: Path, *, providers=None) -> TestClient:
+    api, storage = api_modules()
+    store = storage.StoreFactory(tmp_path).for_mode("live")
+    return TestClient(
+        api.create_app(store=store, mode="live", providers=providers)
+    )
 
 
 def ips_payload() -> dict:
@@ -166,8 +175,181 @@ def test_decision_creates_reviewable_record(tmp_path: Path) -> None:
     assert review.json()["status"] == "pending_outcome"
 
 
+def test_live_query_endpoints_return_persisted_records(tmp_path: Path) -> None:
+    http = client(tmp_path)
+    evidence = http.post("/evidence/manual", json=evidence_payload()).json()
+    run = http.post(
+        "/runs/security-research",
+        json={
+            "target": "AAPL",
+            "market": "US",
+            "analysis_as_of": "2026-07-28T09:00:00+00:00",
+        },
+    ).json()
+    decision = http.post(
+        "/decisions",
+        json={
+            "recommendation_id": run["recommendation"]["recommendation_id"],
+            "recorded_at": "2026-07-28T10:00:00+00:00",
+            "user_action": "deferred",
+            "rationale": "等待下一次正式财报。",
+        },
+    ).json()
+
+    evidence_list = http.get("/evidence", params={"limit": 10})
+    run_list = http.get(
+        "/runs",
+        params={"kind": "security_research", "limit": 10},
+    )
+    decision_list = http.get("/decisions", params={"limit": 10})
+    recommendation = http.get(
+        f"/recommendations/{run['recommendation']['recommendation_id']}"
+    )
+
+    assert evidence_list.status_code == 200
+    assert evidence_list.json()[0]["evidence_id"] == evidence["evidence_id"]
+    assert run_list.status_code == 200
+    assert run_list.json()[0]["run"]["run_id"] == run["run"]["run_id"]
+    assert decision_list.status_code == 200
+    assert decision_list.json()[0]["decision_id"] == decision["decision_id"]
+    assert recommendation.status_code == 200
+    assert recommendation.json()["target"] == "AAPL"
+
+
+def test_browser_client_origin_is_allowed(tmp_path: Path) -> None:
+    response = client(tmp_path).options(
+        "/portfolio/current",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
 def test_health_reports_demo_mode(tmp_path: Path) -> None:
     response = client(tmp_path).get("/health")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "mode": "demo"}
+
+
+def test_integration_status_never_exposes_secret_values(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WEALTHPILOT_AGENT_RUNTIME", "deterministic")
+    monkeypatch.setenv("FRED_API_KEY", "super-secret-fred-value")
+    monkeypatch.setenv("TUSHARE_TOKEN", "super-secret-tushare-value")
+
+    response = client(tmp_path).get("/integrations/status")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["runtime"]["runtime_id"] == "deterministic"
+    assert body["runtime"]["ready"] is True
+    sources = {item["provider_id"]: item for item in body["providers"]}
+    assert sources["fred"]["configured"] is True
+    assert sources["tushare"]["configured"] is True
+    serialized = response.text
+    assert "super-secret-fred-value" not in serialized
+    assert "super-secret-tushare-value" not in serialized
+
+
+def test_tradingagents_runtime_status_reports_missing_repository(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WEALTHPILOT_AGENT_RUNTIME", "tradingagents")
+    monkeypatch.setenv("TRADINGAGENTS_PATH", str(tmp_path / "missing"))
+    monkeypatch.setenv("TRADINGAGENTS_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("TRADINGAGENTS_DEEP_THINK_LLM", "deep")
+    monkeypatch.setenv("TRADINGAGENTS_QUICK_THINK_LLM", "quick")
+    monkeypatch.setenv("OPENAI_API_KEY", "configured-but-hidden")
+
+    response = client(tmp_path).get("/integrations/status")
+
+    assert response.status_code == 200
+    assert response.json()["runtime"] == {
+        "runtime_id": "tradingagents",
+        "configured": True,
+        "available": False,
+        "ready": False,
+        "detail": "repository_not_found",
+        "version": None,
+    }
+
+
+def test_demo_mode_blocks_external_provider_fetch(tmp_path: Path) -> None:
+    response = client(tmp_path).post(
+        "/providers/yfinance/fetch",
+        json={
+            "market": "US",
+            "ticker_or_scope": "AAPL",
+            "analysis_as_of": "2026-07-28T09:00:00+00:00",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "External providers are disabled in demo mode"
+
+
+def test_live_provider_fetch_persists_governed_evidence(tmp_path: Path) -> None:
+    models = import_module("wealthpilot.domain.models")
+    provider_base = import_module("wealthpilot.providers.base")
+
+    class FakeProvider:
+        provider_id = "fake_official"
+
+        def fetch(self, request):
+            published = datetime(2026, 7, 25, 8, tzinfo=UTC)
+            return provider_base.ProviderSuccess(
+                provider=self.provider_id,
+                evidence=[
+                    models.EvidenceItem(
+                        market=request.market,
+                        ticker_or_scope=request.ticker_or_scope,
+                        source_tier="S1",
+                        source_name="Official test source",
+                        source_kind="filing",
+                        title="Official filing",
+                        url="https://example.com/official-filing",
+                        published_at=published,
+                        available_as_of=published,
+                        retrieved_at=request.analysis_as_of,
+                        content_hash="a" * 64,
+                        claim_type="verified_fact",
+                        license_scope="personal",
+                    )
+                ],
+            )
+
+    http = live_client(tmp_path, providers={"fake_official": FakeProvider()})
+
+    response = http.post(
+        "/providers/fake_official/fetch",
+        json={
+            "market": "US",
+            "ticker_or_scope": "AAPL",
+            "analysis_as_of": "2026-07-28T09:00:00+00:00",
+        },
+    )
+
+    assert response.status_code == 201
+    evidence_id = response.json()["evidence"][0]["evidence_id"]
+    assert http.get(f"/evidence/{evidence_id}").status_code == 200
+
+
+def test_live_provider_fetch_rejects_unknown_provider(tmp_path: Path) -> None:
+    response = live_client(tmp_path, providers={}).post(
+        "/providers/unknown/fetch",
+        json={
+            "market": "US",
+            "ticker_or_scope": "AAPL",
+            "analysis_as_of": "2026-07-28T09:00:00+00:00",
+        },
+    )
+
+    assert response.status_code == 404

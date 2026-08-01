@@ -3,24 +3,39 @@ from __future__ import annotations
 import csv
 import io
 import os
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict
 
 from wealthpilot.agents.registry import list_agents
 from wealthpilot.domain.models import (
     DecisionLog,
+    EvidenceItem,
     InvestmentPolicyStatement,
     Market,
+    PortfolioRecommendation,
     PortfolioSnapshot,
     ReviewOutcome,
     RunKind,
 )
 from wealthpilot.graphs.workflows import WorkflowContext, WorkflowEngine, WorkflowResult
+from wealthpilot.integrations import build_external_runtime, integration_status
+from wealthpilot.providers.base import (
+    EvidenceProvider,
+    ProviderRequest,
+    ProviderResult,
+    ProviderSuccess,
+)
+from wealthpilot.providers.fred import FredProvider
 from wealthpilot.providers.manual import ManualDocument, ManualDocumentProvider
+from wealthpilot.providers.sec import SecEdgarProvider
+from wealthpilot.providers.tushare_provider import TushareProvider
+from wealthpilot.providers.yfinance_provider import YFinanceProvider
 from wealthpilot.storage import StoreFactory, WealthPilotStore
 
 
@@ -50,20 +65,49 @@ def create_app(
     *,
     store: WealthPilotStore | None = None,
     mode: Literal["live", "demo"] | None = None,
+    providers: Mapping[str, EvidenceProvider] | None = None,
 ) -> FastAPI:
     selected_mode = mode or os.getenv("WEALTHPILOT_MODE", "demo")
     if selected_mode not in {"live", "demo"}:
         raise ValueError("WEALTHPILOT_MODE must be live or demo")
-    active_store = store or StoreFactory(
-        Path(os.getenv("WEALTHPILOT_DATA_DIR", "data"))
-    ).for_mode(selected_mode)
-    engine = WorkflowEngine()
+    data_dir = Path(os.getenv("WEALTHPILOT_DATA_DIR", "data"))
+    active_store = store or StoreFactory(data_dir).for_mode(selected_mode)
+    engine = WorkflowEngine(external_runtime=build_external_runtime(data_dir))
     manual_provider = ManualDocumentProvider()
+    provider_registry = (
+        dict(providers)
+        if providers is not None
+        else {
+            "sec_edgar": SecEdgarProvider(user_agent=os.getenv("SEC_USER_AGENT", "")),
+            "fred": FredProvider(api_key=os.getenv("FRED_API_KEY", "")),
+            "tushare": TushareProvider(token=os.getenv("TUSHARE_TOKEN", "")),
+            "yfinance": YFinanceProvider(),
+        }
+    )
     app = FastAPI(title="WealthPilot API", version="0.1.0")
+    allowed_origins = [
+        origin.strip()
+        for origin in os.getenv(
+            "WEALTHPILOT_CORS_ORIGINS",
+            "http://localhost:3000,http://127.0.0.1:3000,"
+            "http://localhost:3100,http://127.0.0.1:3100",
+        ).split(",")
+        if origin.strip()
+    ]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "mode": selected_mode}
+
+    @app.get("/integrations/status")
+    def integrations():
+        return integration_status(data_dir)
 
     @app.post(
         "/profiles/ips",
@@ -141,6 +185,26 @@ def create_app(
     def agents() -> list[dict[str, object]]:
         return [agent.as_dict() for agent in list_agents()]
 
+    @app.post(
+        "/providers/{provider_id}/fetch",
+        response_model=ProviderResult,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def fetch_provider(provider_id: str, payload: ProviderRequest) -> ProviderResult:
+        if selected_mode == "demo":
+            raise HTTPException(
+                status_code=403,
+                detail="External providers are disabled in demo mode",
+            )
+        provider = provider_registry.get(provider_id)
+        if provider is None:
+            raise HTTPException(status_code=404, detail="Provider not found")
+        result = provider.fetch(payload)
+        if isinstance(result, ProviderSuccess):
+            saved = [active_store.save_evidence(item) for item in result.evidence]
+            return ProviderSuccess(provider=result.provider, evidence=saved)
+        return result
+
     @app.post("/evidence/manual", status_code=status.HTTP_201_CREATED)
     def ingest_manual_evidence(payload: ManualEvidenceRequest):
         document = ManualDocument.model_validate(
@@ -148,6 +212,10 @@ def create_app(
         )
         result = manual_provider.ingest(document, retrieved_at=payload.retrieved_at)
         return active_store.save_evidence(result.evidence[0])
+
+    @app.get("/evidence", response_model=list[EvidenceItem])
+    def list_evidence(limit: Annotated[int, Query(ge=1, le=200)] = 50):
+        return active_store.list_evidence(limit=limit)
 
     @app.get("/evidence/{evidence_id}")
     def evidence(evidence_id: str):
@@ -222,6 +290,26 @@ def create_app(
             raise HTTPException(status_code=404, detail="Run not found")
         return result
 
+    @app.get("/runs", response_model=list[WorkflowResult])
+    def list_runs(
+        kind: Annotated[RunKind | None, Query()] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    ) -> list[WorkflowResult]:
+        return active_store.list_workflow_results(
+            kind=kind.value if kind else None,
+            limit=limit,
+        )
+
+    @app.get(
+        "/recommendations/{recommendation_id}",
+        response_model=PortfolioRecommendation,
+    )
+    def get_recommendation(recommendation_id: str) -> PortfolioRecommendation:
+        recommendation = active_store.get_recommendation(recommendation_id)
+        if not recommendation:
+            raise HTTPException(status_code=404, detail="Recommendation not found")
+        return recommendation
+
     @app.post(
         "/decisions",
         response_model=DecisionLog,
@@ -232,6 +320,12 @@ def create_app(
             raise HTTPException(status_code=404, detail="Recommendation not found")
         active_store.save_decision(decision)
         return decision
+
+    @app.get("/decisions", response_model=list[DecisionLog])
+    def list_decisions(
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    ) -> list[DecisionLog]:
+        return active_store.list_decisions(limit=limit)
 
     @app.get("/reviews/{decision_id}", response_model=ReviewOutcome)
     def review(decision_id: str) -> ReviewOutcome:

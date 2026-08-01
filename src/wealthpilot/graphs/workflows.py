@@ -20,6 +20,10 @@ from wealthpilot.domain.models import (
     RunStatus,
     SourceTier,
 )
+from wealthpilot.runtime import ExternalResearchResult as _ExternalResearchResult
+from wealthpilot.runtime import ExternalResearchRuntime
+
+ExternalResearchResult = _ExternalResearchResult
 
 
 class WorkflowContext(BaseModel):
@@ -63,12 +67,14 @@ class WorkflowState(TypedDict):
     activated_agent_ids: list[str]
     findings: list[AgentFinding]
     errors: list[str]
+    runtime_summaries: dict[str, str]
     recommendation: PortfolioRecommendation | None
     run: RunRecord | None
 
 
 class WorkflowEngine:
-    def __init__(self) -> None:
+    def __init__(self, external_runtime: ExternalResearchRuntime | None = None) -> None:
+        self._external_runtime = external_runtime
         graph = StateGraph(WorkflowState)
         graph.add_node("plan", self._plan)
         graph.add_node("research", self._research)
@@ -86,11 +92,27 @@ class WorkflowEngine:
         self.compiled_graph = graph.compile()
 
     def run(self, context: WorkflowContext) -> WorkflowResult:
+        runtime_summaries: dict[str, str] = {}
+        runtime_errors: list[str] = []
+        eligible = filter_eligible_evidence(context.evidence, context.analysis_as_of)
+        if (
+            self._external_runtime is not None
+            and context.kind is RunKind.SECURITY
+            and eligible
+        ):
+            try:
+                runtime_summaries = self._external_runtime.execute(
+                    context,
+                    eligible,
+                ).summaries
+            except Exception as exc:
+                runtime_errors.append(f"external_runtime failed: {exc}")
         state: WorkflowState = {
             "context": context,
             "activated_agent_ids": [],
             "findings": [],
-            "errors": [],
+            "errors": runtime_errors,
+            "runtime_summaries": runtime_summaries,
             "recommendation": None,
             "run": None,
         }
@@ -193,12 +215,18 @@ class WorkflowEngine:
                 )
                 and (not agent.markets or item.market.value in agent.markets)
             ]
+            runtime_summary = state["runtime_summaries"].get(agent_id)
             requires_evidence = agent.category in ("research", "debate")
             if requires_evidence and not accessible:
                 status = FindingStatus.NO_DATA
                 summary = f"{agent.display_name}在截止时间前没有可用证据。"
                 confidence = 0.2
                 data_gaps = ["no eligible evidence"]
+            elif runtime_summary:
+                status = FindingStatus.COMPLETE
+                summary = runtime_summary
+                confidence = min(0.9, 0.68 + len(accessible) * 0.04)
+                data_gaps = []
             else:
                 status = FindingStatus.COMPLETE
                 summary = (

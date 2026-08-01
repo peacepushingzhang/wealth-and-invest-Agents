@@ -60,16 +60,20 @@ test("portfolio to weekly review, evidence, decision, and retrospective", async 
     "SEC EDGAR",
   );
 
-  const decision = await request.post(`${apiBase}/decisions`, {
-    data: {
-      recommendation_id: result.recommendation.recommendation_id,
-      recorded_at: "2026-07-28T12:05:00+00:00",
-      user_action: "deferred",
-      rationale: "等待下一次正式披露后复核。",
-    },
-  });
-  expect(decision.status()).toBe(201);
-  const decisionLog = await decision.json();
+  await page.goto("/research");
+  await page.getByLabel("输入证券代码").fill("AAPL");
+  await page.getByRole("button", { name: "开始研究" }).click();
+  await expect(page.getByRole("status")).toContainText("证券研究已完成");
+  await page.getByLabel("决策理由").fill("等待下一次正式披露后复核。");
+  await page.getByRole("button", { name: "记录为暂缓" }).click();
+  await expect(page.getByRole("status")).toContainText("决策已记录");
+
+  const decisions = await request.get(`${apiBase}/decisions`);
+  expect(decisions.status()).toBe(200);
+  const decisionLog = (await decisions.json()).find(
+    (item: { rationale: string }) => item.rationale === "等待下一次正式披露后复核。",
+  );
+  expect(decisionLog?.decision_id).toBeTruthy();
 
   const review = await request.get(
     `${apiBase}/reviews/${decisionLog.decision_id}`,
@@ -79,7 +83,8 @@ test("portfolio to weekly review, evidence, decision, and retrospective", async 
 
   await page.goto("/decisions");
   await expect(page.getByRole("heading", { name: "决策复盘" })).toBeVisible();
-  await expect(page.getByText("待复盘")).toBeVisible();
+  await expect(page.getByText("暂缓").first()).toBeVisible();
+  await expect(page.getByText("等待下一次正式披露后复核。").first()).toBeVisible();
 });
 
 test("mobile layout uses bottom navigation and full-screen evidence", async ({
